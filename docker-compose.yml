@@ -1,0 +1,13 @@
+services:
+  app:
+    build: .
+    image: safetyops:0.6.3
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+    environment:
+      # 生产环境务必替换成随机长字符串
+      SAFETY_SECRET_KEY: "please-change-this-to-a-long-random-string"
+      SAFETY_SEED_DEMO: "0"
+    restart: unless-stopped
