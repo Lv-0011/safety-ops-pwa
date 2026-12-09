@@ -119,7 +119,7 @@ export function renderLogin(el) {
         </div>
         <button class="btn" type="submit">登录</button>
       </form>
-      <div class="login-foot">账号由管理员在「设置 → 人员管理」中开通，忘记密码请联系管理员重置</div>
+      <div class="login-foot">账号由管理员在「设置 → 人员管理」中开通，忘记密码请联系管理员重置；管理员本人忘记，见 README「忘记密码怎么办」</div>
     </div>`;
 
   el.querySelector('#loginForm').addEventListener('submit', async (e) => {
@@ -1112,6 +1112,24 @@ export async function renderSettings(el) {
       <div class="kv"><span class="k">部门</span><span class="v">${esc(user.department || '-')}</span></div>
     </div>
 
+    <div class="section-title">账号安全</div>
+    <form class="card" id="pwdForm">
+      <div class="muted" style="margin-bottom:14px">定期换密码，尤其是第一次登录后。改完请用新密码重新登录。</div>
+      <div class="field">
+        <label>原密码</label>
+        <input name="oldPassword" type="password" autocomplete="current-password" placeholder="当前登录密码" required />
+      </div>
+      <div class="field">
+        <label>新密码</label>
+        <input name="newPassword" type="password" autocomplete="new-password" placeholder="至少 6 位" minlength="6" required />
+      </div>
+      <div class="field">
+        <label>确认新密码</label>
+        <input name="confirmPassword" type="password" autocomplete="new-password" placeholder="再输一次" minlength="6" required />
+      </div>
+      <button class="btn secondary" type="submit">保存新密码</button>
+    </form>
+
     ${canManage ? `
       <div class="section-title">人员与账号</div>
       <a class="list-item" href="#/people">
@@ -1141,12 +1159,38 @@ export async function renderSettings(el) {
 
     <div class="section-title">关于</div>
     <div class="card">
-      <div class="kv"><span class="k">版本</span><span class="v">v0.6.3 · 开源版</span></div>
+      <div class="kv"><span class="k">版本</span><span class="v">v0.6.4 · 开源版</span></div>
       <div class="kv"><span class="k">接口文档</span><span class="v"><a href="/docs" target="_blank">/docs</a></span></div>
       <div class="muted" style="margin-top:10px">离线数据保存在本机浏览器，清除浏览器数据会一并删除待同步记录。</div>
       <button class="btn ghost" id="logout" style="margin-top:14px;color:#d9453d;border-color:rgba(217,69,61,.25)">退出登录</button>
     </div>
   `;
+
+  el.querySelector('#pwdForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const oldPwd = String(fd.get('oldPassword') || '');
+    const newPwd = String(fd.get('newPassword') || '');
+    const confirmPwd = String(fd.get('confirmPassword') || '');
+    const btn = e.target.querySelector('button[type="submit"]');
+
+    if (newPwd.length < 6) return toast('新密码至少 6 位');
+    if (newPwd !== confirmPwd) return toast('两次输入的新密码不一致');
+    if (newPwd === oldPwd) return toast('新密码不能和原密码相同');
+
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+    try {
+      await api.changePassword(oldPwd, newPwd);
+      e.target.reset();
+      toast('密码已修改，下次登录用新密码');
+    } catch (err) {
+      toast(err.message || '修改失败');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '保存新密码';
+    }
+  });
 
   el.querySelector('#syncNow').addEventListener('click', () => window.__sync && window.__sync(true));
   el.querySelector('#logout').addEventListener('click', () => window.__logout && window.__logout());

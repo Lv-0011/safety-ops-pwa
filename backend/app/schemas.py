@@ -9,6 +9,12 @@ class LoginIn(BaseModel):
     password: str
 
 
+class PasswordChangeIn(BaseModel):
+    """本人改密码：必须提供原密码，避免 token 泄露后被人直接改掉。"""
+    old_password: str
+    new_password: str = Field(min_length=6, max_length=64)
+
+
 class UserOut(BaseModel):
     id: int
     username: str

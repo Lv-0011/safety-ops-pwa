@@ -393,3 +393,28 @@ def test_frontend_routes_have_exports():
     exported = set(re.findall(r"export\s+(?:async\s+)?function\s+(render[A-Za-z]+)", views_js))
     missing = used - exported
     assert not missing, f"路由引用了不存在的页面函数: {sorted(missing)}"
+
+
+def test_change_password_requires_old_password(client):
+    h = auth(client, "admin", "admin123")
+    r = client.post("/api/auth/password", json={"old_password": "wrong", "new_password": "abcdef1"}, headers=h)
+    assert r.status_code == 400
+
+
+def test_change_password_then_login_with_new(client):
+    h = auth(client, "admin", "admin123")
+    assert client.post("/api/auth/password", json={"old_password": "admin123", "new_password": "tmpPass9"},
+                       headers=h).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "tmpPass9"}).status_code == 200
+
+    # 改回默认密码，保证测试可重复运行
+    h2 = auth(client, "admin", "tmpPass9")
+    assert client.post("/api/auth/password", json={"old_password": "tmpPass9", "new_password": "admin123"},
+                       headers=h2).status_code == 200
+
+
+def test_change_password_rejects_short(client):
+    h = auth(client, "admin", "admin123")
+    assert client.post("/api/auth/password", json={"old_password": "admin123", "new_password": "123"},
+                       headers=h).status_code == 422

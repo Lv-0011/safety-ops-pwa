@@ -70,6 +70,32 @@ uvicorn app.main:app --reload --port 8000
 | supervisor | 123456 | 班组长（可审批） |
 | worker | 123456 | 作业人员 |
 
+### 忘记密码怎么办
+
+普通账号忘了密码：找管理员在「设置 → 人员管理」里点该成员，重置密码即可。
+
+**管理员自己也忘了**（没人能帮他重置）：到跑服务的那台机器上，用命令行直接改库，不需要登录网页：
+
+```bash
+cd backend
+python -m app.cli list-users             # 先看有哪些账号
+python -m app.cli reset-password admin   # 自动生成一个随机临时密码并打印出来
+```
+
+指定密码也行：`python -m app.cli reset-password admin 新密码`（至少 6 位）。改完用新密码登录，进去后到「设置 → 账号安全」改成自己的密码。
+
+Jetson Nano / systemd 部署时（代码在 `/opt/safetyops`）：
+
+```bash
+cd /opt/safetyops/backend && /opt/safetyops/venv/bin/python -m app.cli reset-password admin
+```
+
+Docker 部署时：
+
+```bash
+docker compose exec app python -m app.cli reset-password admin
+```
+
 > 部署到生产环境前必须修改默认密码和 `SAFETY_SECRET_KEY`。
 
 ### 手机访问（局域网）
@@ -221,3 +247,11 @@ Apache-2.0，可商用、可私有化改造。详见 [LICENSE](LICENSE)。
 
 - 修复「人员管理 → 新增人员」页面报 `v.renderPersonNew is not a function`（v0.5.0 重构人员页时该函数被误删）。已恢复新建人员表单，并改为纯 JS 校验：姓名/账号必填，账号限字母数字下划线 3–32 位，密码至少 6 位，手机号 11 位。
 - 新增自动化回归测试 `test_frontend_routes_have_exports`：扫描 `app.js` 里所有 `v.renderXxx` 调用，校验 `views.js` 中确实存在同名导出，避免再次误删页面函数。
+
+## v0.6.4 新增
+
+- 「设置 → 账号安全」支持本人修改密码：需输入原密码，新密码至少 6 位且两次一致，改完立即生效并写入操作记录（接口 `POST /api/auth/password`）。
+- 新增服务器端命令行工具 `python -m app.cli`，解决「管理员忘了密码、没人能重置」的死锁：
+  - `list-users` 列出账号，`reset-password <账号> [新密码]` 重置（不填密码则生成随机临时密码），`whoami` 查看当前数据库
+  - 直接操作 SQLite，不依赖网页登录，Docker / systemd 部署同样可用
+- 登录页脚提示与 README 增加「忘记密码怎么办」说明。

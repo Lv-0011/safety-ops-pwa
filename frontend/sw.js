@@ -1,4 +1,4 @@
-const CACHE = 'safetyops-v0.6.3';
+const CACHE = 'safetyops-v0.6.4';
 const ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',
   '/css/app.css', '/js/app.js', '/js/api.js', '/js/db.js', '/js/views.js',

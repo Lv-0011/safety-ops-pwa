@@ -51,6 +51,11 @@ export const api = {
   push: (ops) => request('/api/sync/push', { method: 'POST', body: JSON.stringify({ ops }) }),
   dashboard: () => request('/api/dashboard'),
   me: () => request('/api/auth/me'),
+  changePassword: (oldPassword, newPassword) =>
+    request('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    }),
   jsaApprove: (id, approved, comment) =>
     request(`/api/jsa/${id}/approve`, { method: 'POST', body: JSON.stringify({ approved, comment }) }),
   permitAction: (id, action, comment, signature_base64) =>

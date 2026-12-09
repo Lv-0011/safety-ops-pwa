@@ -22,7 +22,7 @@ app = FastAPI(
     lifespan=lifespan,
     title="安全作业通 SafetyOps",
     description="SOP 库 / JSA / 作业票 / 隐患随手拍 / 培训证书，离线优先 PWA",
-    version="0.6.3",
+    version="0.6.4",
 )
 
 app.add_middleware(
