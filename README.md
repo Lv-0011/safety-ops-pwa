@@ -331,7 +331,7 @@ Apache-2.0，可商用、可私有化改造。详见 [LICENSE](LICENSE)。
 
 ### 工程
 
-- 依赖锁定精确版本（FastAPI 0.115.6 / SQLAlchemy 2.0.36 / Pydantic 2.10.4 / reportlab 4.2.5 等）。
+- 依赖写明最低版本和上限（FastAPI ≥0.115.6、SQLAlchemy ≥2.0.36、Pydantic ≥2.10.4、reportlab ≥4.2.5、<6）。不锁死小版本是因为 Python 3.14 上部分 pydantic-core 版本没有预编译轮子，锁死会装不上；实际在 Python 3.12 和 3.14 上各跑过一遍完整测试。
 - 容器改为非 root 运行（uid 10001）。
 - CORS 默认关闭（同源），需要跨域时用 `SAFETY_CORS_ORIGINS` 白名单。
 - 增加安全响应头：`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`、CSP。
