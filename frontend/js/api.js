@@ -72,6 +72,7 @@ export const api = {
     if (!res.ok) throw new Error('PDF 导出失败');
     return res.blob();
   },
+  sopVersions: (id) => request(`/api/sops/${id}/versions`),
   users: () => request('/api/users'),
   createUser: (body) => request('/api/users', { method: 'POST', body: JSON.stringify(body) }),
   updateUser: (id, body) => request(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),

@@ -1,12 +1,12 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..auth import current_user, require_manager
 from ..database import get_db
-from ..models import Sop
+from ..models import Sop, SopVersion
 from ..schemas import ImageIn, SopIn, SopUpdateIn
 from ..services.codes import audit
 from ..services.coerce import to_date
@@ -78,16 +78,35 @@ def update_sop(sop_id: int, body: SopUpdateIn, db: Session = Depends(get_db),
         if db.scalar(select(Sop).where(Sop.code == body.code.strip())):
             raise HTTPException(400, "该编号已被占用")
         sop.code = body.code.strip()
+    changed, pending = [], {}
     for field in ("title", "category", "version", "scope", "content",
                   "key_points", "ppe", "legal_basis", "owner"):
         value = getattr(body, field)
-        if value is not None:
-            setattr(sop, field, value)
+        if value is not None and value != getattr(sop, field):
+            changed.append(field)
+            pending[field] = value
+    # 正文/标题要改：先按“改之前”的内容留个快照，再覆盖
+    if {"title", "content"} & set(changed):
+        last = db.scalar(select(func.max(SopVersion.revision)).where(SopVersion.sop_id == sop.id)) or 0
+        db.add(SopVersion(sop_id=sop.id, revision=last + 1, title=sop.title,
+                          version=sop.version, content=sop.content, editor=user.name))
+    for field, value in pending.items():
+        setattr(sop, field, value)
     if body.review_due is not None:
         sop.review_due = to_date(body.review_due) if body.review_due else None
-    audit(db, "sop", sop.id, "update", user.name, {"code": sop.code})
+    audit(db, "sop", sop.id, "update", user.name, {"code": sop.code, "fields": changed})
     db.commit()
     return row_to_dict(sop)
+
+
+@router.get("/{sop_id}/versions")
+def list_versions(sop_id: int, db: Session = Depends(get_db), user=Depends(current_user)):
+    """历史版本，越新越靠前。只保留标题/正文快照，够追溯用。"""
+    rows = db.scalars(
+        select(SopVersion).where(SopVersion.sop_id == sop_id)
+        .order_by(SopVersion.revision.desc()).limit(50)
+    ).all()
+    return rows_to_list(rows)
 
 
 @router.post("/upload-image")

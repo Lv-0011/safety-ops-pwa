@@ -1,4 +1,4 @@
-const CACHE = 'safetyops-v0.6.4';
+const CACHE = 'safetyops-v0.7.0';
 const ASSETS = [
   '/', '/index.html', '/manifest.webmanifest',
   '/css/app.css', '/js/app.js', '/js/api.js', '/js/db.js', '/js/views.js',
@@ -28,6 +28,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 上传的签名/照片：带 token 的私有图片，不进缓存
+  if (url.pathname.startsWith('/uploads/')) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
   // 页面导航：缓存优先，离线也能打开
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -40,10 +46,18 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(request).then((hit) => {
       const fetching = fetch(request).then((res) => {
-        if (res.ok) caches.open(CACHE).then((c) => c.put(request, res.clone()));
+        // 必须同步克隆：等到异步 put 时 body 可能已经被消费，会抛 "body already used"
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(request, copy)).catch(() => {});
+        }
         return res;
       }).catch(() => hit);
       return hit || fetching;
     })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'skip-waiting') self.skipWaiting();
 });

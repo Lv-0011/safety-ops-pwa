@@ -1,6 +1,6 @@
 // 所有页面：先读 IndexedDB 渲染，网络只用于同步，因此断网仍可浏览和填报
 import { all, get, put, del, queueAdd, uuid } from './db.js';
-import { api, getUser, isOnline, getToken } from './api.js';
+import { api, getUser, isOnline, getToken, setSession } from './api.js';
 
 export const PTW_TYPES = {
   hot_work: '动火作业', confined_space: '受限空间', work_at_height: '高处作业',
@@ -38,6 +38,15 @@ function mySignRole(ownerName, guardianName, user) {
 
 const fmt = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '-');
 const dayLeft = (dateStr) => Math.ceil((new Date(dateStr + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000);
+
+// 上传的签名和照片需要登录才能看，<img> 带不了请求头，所以把 token 拼在 URL 上
+export function fileUrl(path) {
+  if (!path) return '';
+  if (path.startsWith('data:') || path.startsWith('blob:')) return path;
+  const url = path.startsWith('/uploads/') ? path : `/uploads/${path}`;
+  const token = getToken();
+  return token ? `${url}?t=${encodeURIComponent(token)}` : url;
+}
 
 export function toast(msg) {
   const el = document.getElementById('toast');
@@ -265,7 +274,8 @@ export async function renderSopDetail(el, key) {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
         <div class="badge info">${esc(sop.category)}</div>
-        ${isManager(getUser() || {}) ? `<button class="person-edit" data-edit-inline="sop">编辑规程</button>` : ''}
+        ${isManager(getUser() || {}) ? `<button class="person-edit" data-edit-inline="sop">编辑规程</button>
+        <button class="person-edit" data-sop-history="1">历史版本</button>` : ''}
       </div>
       <h3 style="margin-top:8px">${esc(sop.title)}</h3>
       <div class="muted">${esc(sop.code)} · ${esc(sop.version)} · 责任部门 ${esc(sop.owner || '-')}</div>
@@ -289,6 +299,8 @@ export async function renderSopDetail(el, key) {
   if (editBtn) editBtn.addEventListener('click', () => {
     location.hash = `#/sop/edit/${encodeURIComponent(sop.id)}`;
   });
+  const hisBtn = el.querySelector('[data-sop-history]');
+  if (hisBtn) hisBtn.addEventListener('click', () => openSopHistory(sop));
 }
 
 const SOP_CATEGORIES = ['动火作业', '受限空间', '高处作业', '临时用电', '机械作业', '吊装作业', '通用'];
@@ -586,7 +598,7 @@ export async function renderJsaDetail(el, key) {
       ${(jsa.signatures || []).map((g) => `
         <div class="card">
           <div class="muted">${esc(g.role)} · ${esc(g.name)} · ${esc(g.at)}</div>
-          <img class="sign-img" src="/uploads/${esc(g.path)}" alt="签名" />
+          <img class="sign-img" src="${esc(fileUrl(g.path))}" alt="签名" />
         </div>`).join('')}` : ''}
 
     <div class="btn-row" style="flex-wrap:wrap">
@@ -841,7 +853,7 @@ export async function renderPermitDetail(el, key) {
       ${p.signatures.map((g) => `
         <div class="card">
           <div class="muted">${esc(g.role)} · ${esc(g.name)} · ${esc(g.at)}</div>
-          <img class="sign-img" src="/uploads/${esc(g.path)}" alt="签名" />
+          <img class="sign-img" src="${esc(fileUrl(g.path))}" alt="签名" />
         </div>`).join('')}` : ''}
 
     ${actions.length ? `<div class="btn-row" style="flex-wrap:wrap">${actions.map(([a, t, cls]) => `<button class="${cls}" data-a="${a}" style="flex:1">${t}</button>`).join('')}</div>` : ''}
@@ -1027,7 +1039,7 @@ export async function renderHazardDetail(el, key) {
   const img = h.photo_path || (h.photo_base64 || '');
 
   el.innerHTML = `
-    ${img ? `<img class="photo-preview" src="${esc(img)}" alt="现场照片" />` : ''}
+    ${img ? `<img class="photo-preview" src="${esc(fileUrl(img))}" alt="现场照片" />` : ''}
     <div class="card" style="margin-top:12px">
       <div style="display:flex;gap:8px;margin-bottom:8px">${badge(HZ_SEVERITY, h.severity)}${badge(HZ_STATUS, h.status)}${h.pending ? '<span class="badge warn">待同步</span>' : ''}</div>
       <h3>${esc(h.description)}</h3>
@@ -1159,7 +1171,7 @@ export async function renderSettings(el) {
 
     <div class="section-title">关于</div>
     <div class="card">
-      <div class="kv"><span class="k">版本</span><span class="v">v0.6.4 · 开源版</span></div>
+      <div class="kv"><span class="k">版本</span><span class="v">v0.7.0 · 开源版</span></div>
       <div class="kv"><span class="k">接口文档</span><span class="v"><a href="/docs" target="_blank">/docs</a></span></div>
       <div class="muted" style="margin-top:10px">离线数据保存在本机浏览器，清除浏览器数据会一并删除待同步记录。</div>
       <button class="btn ghost" id="logout" style="margin-top:14px;color:#d9453d;border-color:rgba(217,69,61,.25)">退出登录</button>
@@ -1181,9 +1193,11 @@ export async function renderSettings(el) {
     btn.disabled = true;
     btn.textContent = '保存中…';
     try {
-      await api.changePassword(oldPwd, newPwd);
+      const res = await api.changePassword(oldPwd, newPwd);
+      // 服务端换了口令指纹，旧 token 立即失效，这里立刻换上新的，避免用户被踢下线
+      if (res && res.token) setSession(res.token, getUser() || {});
       e.target.reset();
-      toast('密码已修改，下次登录用新密码');
+      toast('密码已修改，其他设备上的登录已失效');
     } catch (err) {
       toast(err.message || '修改失败');
     } finally {
@@ -1196,6 +1210,63 @@ export async function renderSettings(el) {
   el.querySelector('#logout').addEventListener('click', () => window.__logout && window.__logout());
 }
 /* ---------------- 手写签名 & PDF ---------------- */
+
+function openInput({ title = '请输入', label = '', placeholder = '', type = 'text', hint = '' } = {}) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'modal';
+    wrap.innerHTML = `
+      <div class="modal-panel">
+        <div class="modal-head">
+          <strong>${esc(title)}</strong>
+          <button class="modal-close" id="inputCancel" type="button" aria-label="关闭">×</button>
+        </div>
+        <form id="inputForm">
+          <div class="field">
+            <label>${esc(label)}</label>
+            <input name="value" type="${type}" placeholder="${esc(placeholder)}" autocomplete="off" required />
+          </div>
+          ${hint ? `<div class="muted" style="margin-bottom:12px">${esc(hint)}</div>` : ''}
+          <button class="btn" type="submit">确定</button>
+        </form>
+      </div>`;
+    document.body.appendChild(wrap);
+    const close = (val) => { wrap.remove(); resolve(val); };
+    wrap.querySelector('#inputCancel').addEventListener('click', () => close(null));
+    const input = wrap.querySelector('input');
+    setTimeout(() => input.focus(), 30);
+    wrap.querySelector('#inputForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      close(input.value.trim());
+    });
+  });
+}
+
+async function openSopHistory(sop) {
+  let rows = [];
+  try { rows = await api.sopVersions(sop.id); } catch (err) { toast(err.message || '取不到历史版本'); return; }
+  const wrap = document.createElement('div');
+  wrap.className = 'modal';
+  wrap.innerHTML = `
+    <div class="modal-panel">
+      <div class="modal-head">
+        <strong>${esc(sop.code)} 历史版本</strong>
+        <button class="modal-close" id="hisClose" type="button" aria-label="关闭">×</button>
+      </div>
+      ${rows.length ? rows.map((r) => `
+        <details class="list-item" style="display:block">
+          <summary style="cursor:pointer">第 ${r.revision} 版 · ${esc(r.title || '-')}</summary>
+          <div class="sub" style="color:var(--muted);font-size:12.5px">${esc(String(r.at || '').slice(0, 16).replace('T', ' '))} · 编辑人 ${esc(r.editor || '-')} · ${esc(r.version || '-')}</div>
+          <div style="max-height:220px;overflow:auto;white-space:pre-wrap;font-size:13px;margin-top:8px">${esc(r.content || '')}</div>
+        </details>`).join('') : '<div class="empty">还没有历史版本，第一次修改正文后才会有</div>'}
+      <div class="muted" style="margin-top:10px">存的是每次被改动之前的内容，最多显示最近 50 版，点开可看全文。</div>
+      <button class="btn" id="hisOk" type="button" style="margin-top:10px">关闭</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.querySelector('#hisClose').addEventListener('click', close);
+  wrap.querySelector('#hisOk').addEventListener('click', close);
+}
 
 function openSignPad({ title = '签字确认', role = '作业负责人', name = '' } = {}) {
   return new Promise((resolve) => {
@@ -1239,7 +1310,7 @@ function openSignPad({ title = '签字确认', role = '作业负责人', name = 
 
     const point = (e) => {
       const r = canvas.getBoundingClientRect();
-      const src = e.touches ? e.touches[0] : e;
+      const src = e.touches && e.touches.length ? e.touches[0] : e;
       return { x: src.clientX - r.left, y: src.clientY - r.top };
     };
     const start = (e) => { e.preventDefault(); drawing = true; last = point(e); };
@@ -1256,15 +1327,21 @@ function openSignPad({ title = '签字确认', role = '作业负责人', name = 
     };
     const end = () => { drawing = false; };
 
-    canvas.addEventListener('mousedown', start);
-    canvas.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', end);
-    canvas.addEventListener('touchstart', start, { passive: false });
-    canvas.addEventListener('touchmove', move, { passive: false });
-    canvas.addEventListener('touchend', end);
+    // 统一用 Pointer Events：手指、鼠标、手写笔（电磁笔/压感笔）都能画
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary) return;
+      e.preventDefault();
+      if (canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 老浏览器忽略 */ }
+      }
+      start(e);
+    });
+    canvas.addEventListener('pointermove', move);
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
 
     const close = (value) => {
-      window.removeEventListener('mouseup', end);
       wrap.remove();
       resolve(value);
     };
@@ -1449,8 +1526,15 @@ export async function renderPersonDetail(el, id) {
   });
 
   el.querySelector('#resetPwd').addEventListener('click', async () => {
-    const pwd = prompt(`为 ${person.name} 设置新密码（至少 6 位）`);
+    const pwd = await openInput({
+      title: '重置密码',
+      label: `为 ${person.name} 设置新密码`,
+      placeholder: '至少 6 位',
+      type: 'password',
+      hint: '重置后请当面告知本人，让对方登录后到「设置 → 账号安全」改掉。',
+    });
     if (!pwd) return;
+    if (pwd.length < 6) { toast('密码至少 6 位'); return; }
     try {
       await api.resetPassword(person.id, pwd);
       toast('密码已重置');

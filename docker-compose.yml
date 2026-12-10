@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    image: safetyops:0.6.3
+    image: safetyops:0.7.0
     ports:
       - "8000:8000"
     volumes:

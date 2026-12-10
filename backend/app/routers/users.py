@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import current_user, hash_password, require_manager
 from ..database import get_db
-from ..models import Certificate, TrainingRecord, User
+from ..models import Certificate, DeletedRecord, TrainingRecord, User
 from ..schemas import (CertificateIn, CertificateUpdateIn, PasswordResetIn, TrainingRecordIn,
                        UserCreateIn, UserUpdateIn)
 from ..services.codes import audit
@@ -212,6 +212,7 @@ def delete_certificate(user_id: int, cert_id: int, db: Session = Depends(get_db)
     if not cert or cert.user_id != user_id:
         raise HTTPException(404, "证书不存在")
     audit(db, "certificate", cert.id, "delete", user.name, {"name": cert.name})
+    db.add(DeletedRecord(entity="certificate", record_id=cert.id, actor=user.name))
     db.delete(cert)
     db.commit()
     return {"ok": True}

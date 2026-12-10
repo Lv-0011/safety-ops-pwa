@@ -63,6 +63,20 @@ class Sop(TimestampMixin, Base):
     owner: Mapped[str | None] = mapped_column(String(64))
 
 
+class SopVersion(Base):
+    """SOP 历史版本：正文或标题被改动前留档，避免覆盖式修改无法追溯。"""
+    __tablename__ = "sop_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sop_id: Mapped[int] = mapped_column(ForeignKey("sops.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(String(200))
+    version: Mapped[str | None] = mapped_column(String(16))
+    content: Mapped[str | None] = mapped_column(Text)
+    editor: Mapped[str | None] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
 class Jsa(TimestampMixin, ClientMixin, Base):
     """作业前风险分析：作业步骤 -> 危害 -> 控制措施 -> 剩余风险。"""
     __tablename__ = "jsas"
@@ -188,6 +202,20 @@ class SyncOpLog(Base):
     result: Mapped[str] = mapped_column(String(16))
     actor: Mapped[str | None] = mapped_column(String(64))
     at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class DeletedRecord(Base):
+    """删除墓碑：客户端靠它把本地已经缓存、服务端已删掉的记录一并删掉。
+
+    没有这张表，增量同步只能新增和更新，删过的记录会永远留在手机上。
+    """
+    __tablename__ = "deleted_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity: Mapped[str] = mapped_column(String(32), index=True)
+    record_id: Mapped[int] = mapped_column(Integer)
+    actor: Mapped[str | None] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 class AppMeta(Base):

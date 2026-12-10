@@ -657,3 +657,17 @@ a.list-item:active { transform: scale(.985); border-color: var(--line); }
 .sop-fig figcaption { font-size: 12.5px; color: #7b8794; text-align: center; margin-top: 6px; }
 .sop-img-preview { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .sop-img-preview img { width: 88px; height: 66px; object-fit: cover; border-radius: 10px; }
+
+/* ---------------- v0.7.0 可读性与触控 ---------------- */
+/* 现场戴手套操作，次要文字不小于 12.5px，圆形按钮放到 38px 便于点按 */
+.muted { font-size: 13px; line-height: 1.6; }
+.section-title { font-size: 13px; }
+.badge { font-size: 12.5px; }
+.list-item .sub { font-size: 12.5px; }
+.kv .k { font-size: 13px; }
+.icon-btn { width: 38px; height: 38px; }
+.icon-btn svg { width: 20px; height: 20px; }
+.tabbar a { min-height: 52px; }
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

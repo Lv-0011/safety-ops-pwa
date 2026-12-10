@@ -1,6 +1,3 @@
-import base64
-import binascii
-import uuid
 from datetime import datetime
 from typing import Optional
 
@@ -9,30 +6,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import current_user, require_manager
-from ..config import UPLOAD_DIR
 from ..database import get_db
 from ..models import Hazard
 from ..schemas import HazardCloseIn, HazardIn
 from ..services.codes import audit, next_code
 from ..services.coerce import to_date
+from ..services.photos import save_photo as save_image
 from ..services.serialize import row_to_dict, rows_to_list
 
 router = APIRouter(prefix="/api/hazards", tags=["hazard"])
 
 
 def save_photo(data: str) -> str:
-    """接受 dataURL 或裸 base64，落盘后返回可访问路径。"""
-    if "," in data[:64]:
-        data = data.split(",", 1)[1]
-    try:
-        raw = base64.b64decode(data, validate=False)
-    except (binascii.Error, ValueError) as exc:
-        raise HTTPException(400, "图片数据无法解析") from exc
-    if len(raw) > 8 * 1024 * 1024:
-        raise HTTPException(400, "图片超过 8MB，请压缩后再传")
-    name = f"{uuid.uuid4().hex}.jpg"
-    (UPLOAD_DIR / name).write_bytes(raw)
-    return f"/uploads/{name}"
+    """现场照片：与 SOP 配图同一套校验（类型、真实文件头、大小），落盘到 uploads/hazards/。"""
+    return "/uploads/" + save_image(data, "hazards")
 
 
 def upsert_hazard(db: Session, payload: dict, user) -> Hazard:

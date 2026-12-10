@@ -36,20 +36,36 @@ def compute_risk(steps: list[dict]) -> str:
 
 
 def upsert_jsa(db: Session, payload: dict, user) -> Jsa:
+    """创建或更新 JSA。
+
+    风险等级一律由服务端按步骤 L×S 计算，不采信前端传的值；
+    状态只允许 draft / submitted，approved 只能走 /approve 接口并留下审批人。
+    """
     cuuid = payload.get("client_uuid")
     existing = db.scalar(select(Jsa).where(Jsa.client_uuid == cuuid)) if cuuid else None
     steps = payload.get("steps") or []
-    risk = payload.get("risk_level") or compute_risk(steps)
+    risk = compute_risk(steps)
 
-    if existing:  # 离线重推：覆盖内容但不改审批状态
+    if existing:
+        if existing.status == "approved":
+            raise HTTPException(409, "JSA 已审批，不能再修改；需变更请重新编制")
+        if existing.created_by and user.name and existing.created_by != user.name and user.role == "worker":
+            raise HTTPException(403, "只能修改自己编制的 JSA")
         existing.task_name = payload.get("task_name", existing.task_name)
         existing.area = payload.get("area", existing.area)
         existing.department = payload.get("department", existing.department)
         existing.steps = steps
         existing.work_date = to_date(payload.get("work_date")) or existing.work_date
+        if existing.risk_level != risk:
+            audit(db, "jsa", existing.id, "risk_changed", user.name,
+                  {"from": existing.risk_level, "to": risk})
         existing.risk_level = risk
         db.commit()
         return existing
+
+    status = payload.get("status") or "submitted"
+    if status not in {"draft", "submitted"}:
+        status = "submitted"
 
     jsa = Jsa(
         client_uuid=cuuid,
@@ -60,7 +76,7 @@ def upsert_jsa(db: Session, payload: dict, user) -> Jsa:
         work_date=to_date(payload.get("work_date")),
         steps=steps,
         risk_level=risk,
-        status=payload.get("status", "submitted"),
+        status=status,
         created_by=user.name if hasattr(user, "name") else payload.get("created_by"),
     )
     db.add(jsa)

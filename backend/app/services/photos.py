@@ -1,4 +1,4 @@
-"""SOP 配图：前端压缩后的 dataURL，服务端落盘到 uploads/sops/。"""
+"""图片落盘：SOP 配图、隐患现场照片共用一套校验，避免各写一份宽严不一的实现。"""
 import base64
 import binascii
 import uuid
@@ -7,14 +7,17 @@ from fastapi import HTTPException
 
 from ..config import UPLOAD_DIR
 
-SOP_DIR = UPLOAD_DIR / "sops"
-SOP_DIR.mkdir(parents=True, exist_ok=True)
-
 MAX_BYTES = 5 * 1024 * 1024
 
 
-def save_photo(data: str) -> str:
-    """返回相对路径，如 sops/ab12.jpg；前端拼 /uploads/ 即可访问。"""
+def _target_dir(subdir: str):
+    folder = UPLOAD_DIR / subdir if subdir else UPLOAD_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def save_photo(data: str, subdir: str = "sops") -> str:
+    """校验并落盘，返回相对路径，如 sops/ab12.jpg；前端拼 /uploads/ 即可访问。"""
     if not data or "," not in data[:80]:
         raise HTTPException(400, "图片数据格式不正确")
     header, payload = data.split(",", 1)
@@ -32,5 +35,5 @@ def save_photo(data: str) -> str:
         raise HTTPException(400, "图片过大，请压缩后再传")
     ext = "png" if raw.startswith(b"\x89PNG") else "jpg"
     name = f"{uuid.uuid4().hex}.{ext}"
-    (SOP_DIR / name).write_bytes(raw)
-    return f"sops/{name}"
+    (_target_dir(subdir) / name).write_bytes(raw)
+    return f"{subdir}/{name}" if subdir else name

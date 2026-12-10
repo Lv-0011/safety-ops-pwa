@@ -59,9 +59,9 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-打开 <http://127.0.0.1:8000>。首次启动会建库并写入演示数据（`SAFETY_SEED_DEMO=0` 可关闭）。
+打开 <http://127.0.0.1:8000>。首次启动会建库；v0.7.0 起**默认不再灌演示数据**，需要体验时用 `SAFETY_SEED_DEMO=1` 启动一次。
 
-演示账号：
+演示账号（仅 `SAFETY_SEED_DEMO=1` 时存在）：
 
 | 账号 | 密码 | 角色 |
 | --- | --- | --- |
@@ -100,6 +100,8 @@ docker compose exec app python -m app.cli reset-password admin
 
 ### 手机访问（局域网）
 
+> v0.7.0 起手机端建议走 HTTPS：Service Worker 离线缓存、拍照、定位都要求安全上下文，`http://局域网IP` 只能用在线功能。下面给了两种免费做法。
+
 1. 电脑和手机连**同一个 Wi-Fi**，手机先关掉移动数据
 2. 双击 `手机访问.bat`（或 `ipconfig` 查 IPv4），拿到形如 `192.168.1.154` 的地址
 3. 手机浏览器打开 `http://电脑IP:8080`，注意是 **http**，不要加 s
@@ -107,11 +109,35 @@ docker compose exec app python -m app.cli reset-password admin
 
 打不开的排查顺序：电脑本机 `127.0.0.1:8080` 能不能开 → 电脑上用 `http://电脑IP:8080` 能不能开 → 手机 ping 不通就是 Wi-Fi 隔离（公共/校园 Wi-Fi 常见），改用手机热点或内网穿透。
 
+### 局域网 HTTPS（推荐，10 分钟）
+
+Service Worker、相机、定位在 `http://192.168.x.x` 下会被浏览器禁用，现场离线就失效了。三种做法，按条件选：
+
+1. **有域名**：用 Caddy 反代，自动签 Let's Encrypt 证书。
+
+```caddy
+safety.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+2. **只有内网**：`mkcert` 自签证书 + Caddy/Nginx，然后把根证书装到每台手机上（设置 → 安全 → 安装证书）。
+
+```bash
+mkcert -install && mkcert 192.168.1.229
+```
+
+3. **不想配证书**：用 Cloudflare Tunnel 之类把内网端口映射到一个 https 域名，手机直接开那个地址。
+
+验证是否生效：手机浏览器地址栏出现锁图标，Chrome 里「应用 → 安全上下文」显示 `Secure`；《设置 → 数据与同步》能看到「离线可用」。
+
 ### Docker
 
 ```bash
 docker compose up -d --build
 ```
+
+容器内以非 root 用户（uid 10001）运行，`data/` 需要可写。
 
 数据落在 `./data`（SQLite + 上传的隐患照片）。
 
@@ -119,11 +145,16 @@ docker compose up -d --build
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SAFETY_SECRET_KEY` | `dev-only-change-me` | token 签名密钥，生产必须改 |
+| `SAFETY_SECRET_KEY` | `dev-only-change-me` | token 签名密钥，生产必须改成 32 位以上随机串，否则启动时日志会告警 |
 | `SAFETY_DB_URL` | `sqlite:///backend/data/safety.db` | 可换 PostgreSQL：`postgresql+psycopg://...` |
 | `SAFETY_UPLOAD_DIR` | `backend/data/uploads` | 照片存储目录，可挂 NFS/对象存储 |
 | `SAFETY_TOKEN_TTL` | `43200` | 登录有效期（秒） |
-| `SAFETY_SEED_DEMO` | `1` | 是否写入演示数据 |
+| `SAFETY_SEED_DEMO` | `0` | 是否写入演示数据（含 demo 账号）；生产保持 0 |
+| `SAFETY_ALLOW_RESET_DEMO` | `0` | 是否允许「清空演示数据」接口，生产保持 0 |
+| `SAFETY_LOGIN_MAX_FAILS` | `5` | 同一账号+IP 连续密码错误多少次后锁定 |
+| `SAFETY_LOGIN_LOCK_SECONDS` | `600` | 锁定多长时间（秒） |
+| `SAFETY_CORS_ORIGINS` | 空 | 允许跨域的前端来源，逗号分隔；为空表示只允许同源 |
+| `SAFETY_SYNC_PAGE_SIZE` | `500` | 增量同步每页条数 |
 
 ## 目录结构
 
@@ -164,8 +195,11 @@ safety-ops-pwa/
 ```
 POST /api/auth/login              登录换取 token
 GET  /api/sync/pull?since=...     全量/增量拉取
-POST /api/sync/push               提交离线操作队列（按 client_uuid 幂等）
+POST /api/sync/push               提交离线操作队列（按 client_uuid 幂等，服务端二次校验字段与权限）
+GET  /uploads/{path}?t=token      签名图/照片（需登录，不带 token 返回 401）
 GET  /api/sops                     SOP 列表（支持 q / category）
+PATCH /api/sops/{id}               修改规程（改正文前自动留历史版本）
+GET  /api/sops/{id}/versions       规程历史版本
 POST /api/jsa                     新建 JSA
 POST /api/jsa/{id}/approve        签批
 POST /api/jsa/{id}/sign           现场签字
@@ -187,6 +221,9 @@ POST /api/users/{id}/training     录入培训记录
 
 ## 部署注意
 
+- v0.7.0 起登录连续失败 5 次锁定 10 分钟；改密码后其它设备上的旧登录立即失效。
+- 数据库仍是 `create_all` 建表（新增表会自动建），改动既有字段需要自己写 `ALTER TABLE`；后续版本会引入 Alembic。
+- 时间戳目前是服务器本地时间（naive），跨时区部署需自行统一时区。
 - 生产使用 HTTPS（Service Worker 与定位都要求安全上下文；localhost 例外）。
 - SQLite 适合单实例；多实例部署请换 PostgreSQL，并把 `UPLOAD_DIR` 换成共享存储。
 - 演示数据仅用于体验，正式上线前清空 `data/` 并重置账号。
@@ -255,3 +292,54 @@ Apache-2.0，可商用、可私有化改造。详见 [LICENSE](LICENSE)。
   - `list-users` 列出账号，`reset-password <账号> [新密码]` 重置（不填密码则生成随机临时密码），`whoami` 查看当前数据库
   - 直接操作 SQLite，不依赖网页登录，Docker / systemd 部署同样可用
 - 登录页脚提示与 README 增加「忘记密码怎么办」说明。
+
+## v0.7.0 安全加固
+
+这一版按一次外部审计（含实际跑通的攻击脚本）逐条修，重点不是加功能，是把「能悄悄改」「能绕过审批」「能白看」这三类洞堵上。
+
+### 严重问题
+
+- **已批准的记录不能再改**：作业票进入 `approved / active / closed / rejected` 后，任何更新（包括走 `/api/sync/push`）返回 409；JSA 进入 `approved` 后同样锁定。作业人员只能改自己提交的单据。
+- **审批不能被绕过**：JSA 的风险等级一律由服务端按步骤重新计算（前端传的 `risk_level` 直接忽略），状态只接受 `draft / submitted`，`approved` 只能走 `/api/jsa/{id}/approve`；作业票加了四眼原则——申请人不能审批自己的票。
+- **同步接口与正常接口同一套校验**：`/api/sync/push` 的每条 payload 先过 Pydantic 模型，字段不合法返回 `字段 不合法：原因`，不再直写库。
+- **上传文件要登录**：`/uploads/...` 从静态目录改成受保护路由，必须带 `Authorization: Bearer` 或 `?t=<token>`，未授权 401；同时做了路径穿越校验（`resolve()` + `relative_to`）。
+- **登录防爆破**：同一账号+IP 连续 5 次密码错误锁定 10 分钟（返回 429），成功登录清零。
+- **改密码即踢下线**：token 里带口令指纹 `pwv`，改密码后其它设备上的旧 token 立刻 401；改密码的响应直接返回新 token，自己不会被踢。
+- **口令散列升级**：`pbkdf2_sha256$210000$salt$digest`，盐改用 `secrets.token_hex(16)`；旧格式（12 万次迭代）仍可登录，下次改密码自动升级。
+- **默认密钥告警**：`SAFETY_SECRET_KEY` 还是 `dev-only-change-me` 时启动日志打 WARNING。
+- **演示数据默认关闭**：`SAFETY_SEED_DEMO` 默认 0，不会再在正式库里塞 `admin/admin123`。
+
+### 越权与数据暴露
+
+- 同步拉取的 `people` 里，手机号只对本人和车间主任及以上可见，其他人拿到的是 `null`。
+- 「清空演示数据」接口要 `SAFETY_ALLOW_RESET_DEMO=1` 且请求体带 `{"confirm":"RESET"}`，防止生产误触清库。
+- 换人登录或退出时清空 IndexedDB、离线队列和同步游标，上一个人的待上传操作不会挂到下一个账号名下。
+
+### 同步与离线
+
+- 拉取分页：每类每次 500 条，返回 `truncated` 与 `next_since`，前端循环翻页，不再静默丢数据。
+- 删除会下发：新增 `deleted: [{entity, id}]`，证书删除后客户端同步删除本地副本。
+- 推送失败重试 5 次后出队并提示「内容仍保存在本机」，不再无限重试卡死队列。
+- Service Worker 修了 `res.clone()` 时序导致的 `body already used`；`/uploads/` 走网络不缓存；新增「有新版本，立即更新」提示条。
+
+### 现场可用性
+
+- 签名板改用 Pointer Events，支持手写笔/触控笔，不再只认鼠标。
+- 字号整体上调（说明文字 12.5–13px，次要按钮 38px，底部导航最小 52px），戴手套也好点。
+- 「重置密码」等输入从浏览器 `prompt()` 换成站内弹窗。
+- 补齐若干 `aria-label` / `aria-live`，错误提示会被读屏播报。
+
+### 工程
+
+- 依赖锁定精确版本（FastAPI 0.115.6 / SQLAlchemy 2.0.36 / Pydantic 2.10.4 / reportlab 4.2.5 等）。
+- 容器改为非 root 运行（uid 10001）。
+- CORS 默认关闭（同源），需要跨域时用 `SAFETY_CORS_ORIGINS` 白名单。
+- 增加安全响应头：`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`、CSP。
+- 隐患照片改走与 SOP 图同一套校验（文件头 + 大小 + 空文件），删掉第二份弱实现。
+- 票号取「当天最大序号 +1」，并发建票撞号会重试，不再按 count 生成。
+- SOP 正文/标题每次修改前自动留一个历史版本，详情页可查（`GET /api/sops/{id}/versions`）。
+- 测试从 24 个增加到 33 个，覆盖上面每条关键约束（篡改已批准单据、越权拉手机号、旧 token、上传鉴权、同步校验、爆破锁定、清库确认等）。
+
+### 还没做
+
+数据库迁移（仍 `create_all`）、时间戳统一 UTC、SOP 版本对比（只存快照不做 diff）、CI 里加依赖漏洞扫描。这些在路线图里。

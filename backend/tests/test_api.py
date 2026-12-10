@@ -5,6 +5,7 @@ import tempfile
 os.environ["SAFETY_DB_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ["SAFETY_UPLOAD_DIR"] = tempfile.mkdtemp()
 os.environ["SAFETY_SEED_DEMO"] = "1"
+os.environ["SAFETY_ALLOW_RESET_DEMO"] = "1"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,13 +61,14 @@ def test_sync_push_is_idempotent(client):
 
 
 def test_permit_state_machine(client):
-    h = auth(client)
+    h = auth(client)                       # 车间主任：负责审批
+    applicant = auth(client, "worker", "123456")
     op = {
         "entity": "permit", "client_uuid": "test-ptw-1", "op": "create",
         "payload": {"ptype": "hot_work", "title": "状态机测试", "area": "A 区", "guardian": "赵磊",
                     "valid_from": "2026-12-08T09:00:00", "valid_to": "2026-12-08T17:00:00"},
     }
-    client.post("/api/sync/push", headers=h, json={"ops": [op]})
+    client.post("/api/sync/push", headers=applicant, json={"ops": [op]})
     permit = [p for p in client.get("/api/permits", headers=h).json()["items"]
               if p["title"] == "状态机测试"][0]
     assert permit["status"] == "pending"
@@ -97,6 +99,8 @@ SIGN_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAABQCAIAAACoK28rAA
 
 
 def _create_permit(client, headers, uuid_str, title):
+    """用作业人员身份建票，header 只用于查询：审批人和申请人必须是两个人。"""
+    applicant = auth(client, "worker", "123456")
     op = {
         "entity": "permit", "client_uuid": uuid_str, "op": "create",
         "payload": {"ptype": "hot_work", "title": title, "area": "B 区", "guardian": "赵磊",
@@ -104,7 +108,7 @@ def _create_permit(client, headers, uuid_str, title):
                     "checklist": [{"item": "票证齐全", "checked": True, "by": "赵磊"}],
                     "gas_test": {"o2": 20.9, "lel": 0, "h2s": 0, "co": 0, "at": "2026-12-08 08:30"}},
     }
-    client.post("/api/sync/push", headers=headers, json={"ops": [op]})
+    client.post("/api/sync/push", headers=applicant, json={"ops": [op]})
     return [p for p in client.get("/api/permits", headers=headers).json()["items"]
             if p["title"] == title][0]
 
@@ -113,14 +117,15 @@ def test_approve_with_signature_and_pdf(client):
     h = auth(client)
     permit = _create_permit(client, h, "test-sign-1", "签字测试票")
 
+    # 主任现场签字（班组长及以上可签，作业人员账号默认不能签）
     signed = client.post(f"/api/permits/{permit['id']}/sign", headers=h,
-                         json={"role": "作业负责人", "name": "张伟", "image_base64": SIGN_PNG})
+                         json={"role": "作业负责人", "name": "李海涛", "image_base64": SIGN_PNG})
     assert signed.status_code == 200
 
     approved = client.post(f"/api/permits/{permit['id']}/action", headers=h,
                            json={"action": "approve", "comment": "同意", "signature_base64": SIGN_PNG})
     assert approved.status_code == 200
-    assert {s["role"] for s in approved.json()["signatures"]} == {"作业负责人", "审批人"}
+    assert {s["role"] for s in approved.json()["signatures"]} == {"车间主任", "审批人"}
 
     pdf = client.get(f"/api/permits/{permit['id']}/pdf", headers=h)
     assert pdf.status_code == 200
@@ -348,6 +353,97 @@ def test_sop_create_edit_and_image(client):
         "code": "SOP-TEST-902", "title": "x", "category": "通用"}).status_code == 403
 
 
+def test_jsa_status_and_risk_are_server_side(client):
+    """前端自称"已批准"、自称低风险都不算数，服务端按 L×S 重算并压回待审批。"""
+    wh = auth(client, "worker", "123456")
+    op = {"entity": "jsa", "client_uuid": "sec-jsa-1", "op": "create", "payload": {
+        "task_name": "越权审批测试", "steps": [
+            {"seq": 1, "step": "罐内焊接", "hazard": "火灾爆炸", "likelihood": 5, "severity": 5}],
+        "status": "approved", "risk_level": "low"}}
+    r = client.post("/api/sync/push", headers=wh, json={"ops": [op]}).json()["results"][0]
+    assert r["result"] == "ok"
+    item = [j for j in client.get("/api/jsa", headers=wh).json()["items"]
+            if j["task_name"] == "越权审批测试"][0]
+    assert item["status"] == "submitted"
+    assert item["risk_level"] == "critical"
+
+
+def test_approved_permit_cannot_be_edited(client):
+    mgr = auth(client)
+    wh = auth(client, "worker", "123456")
+    permit = _create_permit(client, mgr, "sec-ptw-lock", "锁票测试")
+    assert client.post(f"/api/permits/{permit['id']}/action", headers=mgr,
+                       json={"action": "approve"}).status_code == 200
+
+    op = {"entity": "permit", "client_uuid": "sec-ptw-lock", "op": "update", "payload": {
+        "ptype": "hot_work", "title": "偷偷改标题", "area": "B 区", "guardian": "赵磊"}}
+    r = client.post("/api/sync/push", headers=wh, json={"ops": [op]}).json()["results"][0]
+    assert r["result"] == "error" and r.get("status") == 409
+    assert client.get(f"/api/permits/{permit['id']}", headers=mgr).json()["title"] == "锁票测试"
+
+
+def test_cannot_approve_own_permit(client):
+    mgr = auth(client)
+    own = client.post("/api/permits", headers=mgr, json={
+        "ptype": "hot_work", "title": "自审测试", "area": "A 区", "guardian": "赵磊",
+        "valid_from": "2026-12-08T09:00:00", "valid_to": "2026-12-08T17:00:00"}).json()
+    assert client.post(f"/api/permits/{own['id']}/action", headers=mgr,
+                       json={"action": "approve"}).status_code == 403
+
+
+def test_sync_push_validates_payload(client):
+    wh = auth(client, "worker", "123456")
+    op = {"entity": "permit", "client_uuid": "sec-ptw-bad", "op": "create",
+          "payload": {"ptype": "hot_work", "title": "缺监护人"}}
+    r = client.post("/api/sync/push", headers=wh, json={"ops": [op]}).json()["results"][0]
+    assert r["result"] == "error" and "不合法" in r["message"]
+
+
+def test_uploads_require_token(client):
+    assert client.get("/uploads/whatever.jpg").status_code == 401
+    h = auth(client)
+    assert client.get("/uploads/whatever.jpg", headers=h).status_code == 404
+
+
+def test_login_lockout_after_repeated_failures(client):
+    # 第 1-4 次是普通失败，第 5 次触发锁定直接 429
+    for _ in range(4):
+        assert client.post("/api/auth/login", json={"username": "ghost", "password": "x"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "ghost", "password": "x"}).status_code == 429
+    # 锁定期间即使密码对也进不去
+    assert client.post("/api/auth/login", json={"username": "ghost", "password": "x"}).status_code == 429
+
+
+def test_old_token_invalid_after_password_change(client):
+    h = auth(client, "worker", "123456")
+    old_token = h["Authorization"]
+    res = client.post("/api/auth/password", headers=h,
+                      json={"old_password": "123456", "new_password": "worker99"})
+    assert res.status_code == 200
+    assert client.get("/api/auth/me", headers={"Authorization": old_token}).status_code == 401
+
+    new_h = {"Authorization": f"Bearer {res.json()['token']}"}
+    assert client.post("/api/auth/password", headers=new_h,
+                       json={"old_password": "worker99", "new_password": "123456"}).status_code == 200
+
+
+def test_pull_hides_others_phone(client):
+    wh = auth(client, "worker", "123456")
+    people = client.get("/api/sync/pull", headers=wh).json()["data"]["people"]
+    others = [p for p in people if p["username"] != "worker"]
+    assert others and all(p["phone"] is None for p in others)
+    assert [p for p in people if p["username"] == "worker"][0]["phone"]
+
+    mgr = auth(client)
+    people2 = client.get("/api/sync/pull", headers=mgr).json()["data"]["people"]
+    assert any(p["phone"] for p in people2)
+
+
+def test_reset_demo_requires_confirm(client):
+    h = auth(client, "admin", "admin123")
+    assert client.post("/api/admin/reset-demo", headers=h, json={"confirm": "no"}).status_code == 400
+
+
 def test_admin_reset_demo(client):
     """管理员清库：作业票/隐患/人员清空，只留 admin，SOP 保留。"""
     h = auth(client, "admin", "admin123")
@@ -357,7 +453,7 @@ def test_admin_reset_demo(client):
     sops_before = client.get("/api/sops", headers=h).json()["items"]
     assert permits_before and hazards_before and sops_before
 
-    res = client.post("/api/admin/reset-demo", headers=h)
+    res = client.post("/api/admin/reset-demo", headers=h, json={"confirm": "RESET"})
     assert res.status_code == 200
     body = res.json()
     assert body["admin"]["username"] == "admin"
@@ -377,7 +473,7 @@ def test_admin_reset_demo(client):
 
     # 非管理员不能清库
     wh = auth(client, "admin", "admin123")
-    assert client.post("/api/admin/reset-demo", headers=wh).status_code == 200
+    assert client.post("/api/admin/reset-demo", headers=wh, json={"confirm": "RESET"}).status_code == 200
 
 
 def test_frontend_routes_have_exports():

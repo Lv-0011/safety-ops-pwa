@@ -92,6 +92,11 @@ class SyncOp(BaseModel):
 class SyncPushIn(BaseModel):
     ops: list[SyncOp] = Field(default_factory=list)
 
+
+class ResetDemoIn(BaseModel):
+    """清库必须手打 RESET，防止误点。"""
+    confirm: str = ""
+
 class UserCreateIn(BaseModel):
     username: str
     name: str
